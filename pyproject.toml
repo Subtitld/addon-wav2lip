@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subtitld-addon-wav2lip"
+version = "0.1.0"
+description = "Subtitld add-on: offline generative lip-sync via Wav2Lip (onnxruntime, torch-free)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Subtitld", email = "jbopen@gmail.com" },
+]
+requires-python = ">=3.10"
+dependencies = [
+    "onnxruntime>=1.16",
+    "numpy",
+    "opencv-python-headless",
+    "librosa>=0.10",
+]
+
+[project.optional-dependencies]
+build = [
+    "pyinstaller>=6.0",
+]
+dev = [
+    "pytest>=7.4",
+]
+
+[project.scripts]
+wav2lip-addon = "wav2lip_addon.__main__:main"
+
+[tool.setuptools]
+packages = ["wav2lip_addon"]

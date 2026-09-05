@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# Build per-platform PyInstaller bundles, package each into a release zip
+# matching Subtitld's add-on naming convention (wav2lip-<version>-<platform>.zip),
+# and on tag push attach them to a GitHub Release. The Subtitld catalog
+# (https://subtitld.github.io/addons-catalog) picks the new release up from the
+# org's releases.
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform_label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform_label: linux-x86_64
+          - os: macos-14
+            platform_label: macos-arm64
+          - os: windows-2022
+            platform_label: windows-x86_64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install build deps
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[build]'
+
+      - name: Build PyInstaller bundle
+        shell: bash
+        run: |
+          pyinstaller pyinstaller.spec --noconfirm
+
+      - name: Stage release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python -c "import json; print(json.load(open('manifest.json'))['version'])")
+          rm -rf release-staging
+          mkdir -p release-staging/wav2lip-addon
+          cp -r dist/wav2lip-addon/. release-staging/wav2lip-addon/
+          # manifest.json / LICENSE / README at the archive ROOT — where
+          # Subtitld's installer reads manifest.json from.
+          cp manifest.json LICENSE README.md release-staging/
+          archive_name="wav2lip-${version}-${{ matrix.platform_label }}.zip"
+          ( cd release-staging && \
+            python -c "import shutil,sys; shutil.make_archive(sys.argv[1], 'zip', '.')" "../${archive_name%.zip}" )
+          ls -lah "$archive_name"
+          echo "ARCHIVE_NAME=$archive_name" >> "$GITHUB_ENV"
+
+      - name: Compute checksum
+        shell: bash
+        run: |
+          python -c "import hashlib; print(hashlib.sha256(open('${ARCHIVE_NAME}','rb').read()).hexdigest())" \
+            > "${ARCHIVE_NAME}.sha256"
+          cat "${ARCHIVE_NAME}.sha256"
+
+      - name: Upload artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform_label }}
+          path: |
+            ${{ env.ARCHIVE_NAME }}
+            ${{ env.ARCHIVE_NAME }}.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch all built artefacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artefacts
+
+      - name: Flatten layout
+        shell: bash
+        run: |
+          mkdir -p release-files
+          find artefacts -type f -name 'wav2lip-*' -print -exec cp {} release-files/ \;
+          ls -lah release-files
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

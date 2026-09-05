@@ -1,0 +1,34 @@
+{
+  "manifest_version": 1,
+  "id": "wav2lip",
+  "version": "0.1.0",
+  "display_name": "Wav2Lip (offline lip-sync)",
+  "summary": "Offline generative lip-sync: re-syncs a talking-head video's mouth to a given audio track using Wav2Lip via onnxruntime (torch-free, CPU-capable). Models download once on first use, then run locally. NOTE: the pretrained Wav2Lip weights (trained on LRS2) are RESEARCH / NON-COMMERCIAL only.",
+  "author": "Subtitld",
+  "homepage": "https://github.com/Subtitld/addon-wav2lip",
+  "license": "MIT (wrapper); Wav2Lip weights are RESEARCH/NON-COMMERCIAL only",
+  "executable": "wav2lip-addon/wav2lip-addon",
+  "protocol": 1,
+  "startup_timeout_sec": 30,
+  "platforms": ["linux", "macos", "windows"],
+  "tasks": ["video.lipsync"],
+  "config_schema": {
+    "fields": [
+      {
+        "key": "pads", "type": "text", "label": "Mouth box padding (top bottom left right)",
+        "default": "0 10 0 0",
+        "help": "Extra pixels added around the detected face box before lip-sync. Increase 'bottom' if the chin is cut off."
+      },
+      {
+        "key": "resize_factor", "type": "number", "label": "Resize factor",
+        "default": 1, "min": 1, "max": 4, "step": 1,
+        "help": "Downscale each frame by this factor before processing. Higher = faster and lower resolution."
+      },
+      {
+        "key": "det_thresh", "type": "number", "label": "Face detection threshold",
+        "default": 0.3, "min": 0.1, "max": 0.9, "step": 0.05,
+        "help": "SCRFD face-detector confidence threshold. Lower detects more (and weaker) faces."
+      }
+    ]
+  }
+}
