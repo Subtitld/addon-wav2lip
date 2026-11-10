@@ -25,7 +25,7 @@ jobs:
         include:
           - os: ubuntu-22.04
             platform_label: linux-x86_64
-          - os: macos-14
+          - os: macos-15
             platform_label: macos-arm64
           - os: windows-2022
             platform_label: windows-x86_64
