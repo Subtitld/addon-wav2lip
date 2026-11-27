@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "subtitld-addon-wav2lip"
-version = "0.1.0"
+version = "26.11.1"
 description = "Subtitld add-on: offline generative lip-sync via Wav2Lip (onnxruntime, torch-free)"
 readme = "README.md"
 license = { text = "MIT" }

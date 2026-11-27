@@ -42,7 +42,7 @@ import urllib.error
 import urllib.request
 
 ADDON_ID = 'wav2lip'
-ADDON_VERSION = '0.1.0'
+ADDON_VERSION = '26.11.1'
 PROTOCOL_VERSION = 1
 
 # The wav2lip-256 ONNX weights ship as a GitHub release asset; the SCRFD face

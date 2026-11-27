@@ -42,7 +42,7 @@ One JSON object per line on stdin/stdout (stderr is free-form logging):
 
 ```jsonc
 // add-on -> host, on startup
-{"type":"hello","protocol":1,"addon":"wav2lip","version":"0.1.0","capabilities":[{"task":"video.lipsync"}]}
+{"type":"hello","protocol":1,"addon":"wav2lip","version":"26.11.1","capabilities":[{"task":"video.lipsync"}]}
 // host -> add-on
 {"type":"ready"}
 // host -> add-on : a request

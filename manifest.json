@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "wav2lip",
-  "version": "0.1.0",
+  "version": "26.11.1",
   "display_name": "Wav2Lip (offline lip-sync)",
   "summary": "Offline generative lip-sync: re-syncs a talking-head video's mouth to a given audio track using Wav2Lip via onnxruntime (torch-free, CPU-capable). Models download once on first use, then run locally. NOTE: the pretrained Wav2Lip weights (trained on LRS2) are RESEARCH / NON-COMMERCIAL only.",
   "author": "Subtitld",
