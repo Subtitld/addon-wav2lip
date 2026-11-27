@@ -9,3 +9,4 @@ artefacts/
 .pytest_cache/
 *.zip
 *.sha256
+release-staging-haiku/

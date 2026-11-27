@@ -10,7 +10,8 @@
   "executable": "wav2lip-addon/wav2lip-addon",
   "protocol": 1,
   "startup_timeout_sec": 30,
-  "platforms": ["linux", "macos", "windows"],
+  "platforms": ["linux", "macos", "windows", "haiku"],
+  "haiku_packages": ["python3.14", "numpy_python3.14", "onnxruntime_python3.14", "opencv_python_headless_python3.14"],
   "tasks": ["video.lipsync"],
   "config_schema": {
     "fields": [
