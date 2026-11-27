@@ -16,7 +16,6 @@ dependencies = [
     "onnxruntime>=1.16",
     "numpy",
     "opencv-python-headless",
-    "librosa>=0.10",
 ]
 
 [project.optional-dependencies]

@@ -2,8 +2,9 @@
 """PyInstaller spec for the Subtitld Wav2Lip (offline lip-sync) add-on.
 
 Produces `dist/wav2lip-addon/` — a self-contained --onedir bundle holding the
-launcher binary (`wav2lip-addon[.exe]`) plus the bundled onnxruntime / OpenCV /
-librosa runtimes. No system Python, no torch, no tensorflow.
+launcher binary (`wav2lip-addon[.exe]`) plus the bundled onnxruntime / OpenCV
+runtimes. No system Python, no torch, no tensorflow; the mel spectrogram is
+numpy (no librosa, scipy or numba).
 
 Run from the addon root:
 
@@ -22,40 +23,25 @@ import os
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
-    collect_data_files,
     collect_dynamic_libs,
     collect_submodules,
 )
 
 SPEC_ROOT = Path(SPECPATH).resolve()
 
-# onnxruntime / OpenCV / soundfile / llvmlite ship compiled extension modules and
-# shared libraries next to their Python packages; collect them explicitly so the
-# frozen bundle can import and load them. librosa pulls in numba/llvmlite,
-# scikit-learn (sklearn), soundfile and audioread at runtime.
+# onnxruntime and OpenCV ship compiled extension modules and shared libraries
+# next to their Python packages; collect them explicitly so the frozen bundle
+# can import and load them.
 binaries = (
     collect_dynamic_libs('onnxruntime')
     + collect_dynamic_libs('cv2')
-    + collect_dynamic_libs('soundfile')
-    + collect_dynamic_libs('llvmlite')
-    + collect_dynamic_libs('sklearn')
 )
 
-# librosa and soundfile carry data files (version markers, bundled libsndfile).
-datas = (
-    collect_data_files('librosa')
-    + collect_data_files('soundfile')
-    + collect_data_files('sklearn')
-)
+datas = []
 
 hiddenimports = (
-    ['onnxruntime', 'cv2', 'numpy', 'scipy', 'scipy.signal']
+    ['onnxruntime', 'cv2', 'numpy']
     + collect_submodules('onnxruntime')
-    + collect_submodules('librosa')
-    + collect_submodules('sklearn')
-    + collect_submodules('numba')
-    + collect_submodules('llvmlite')
-    + ['soundfile', 'audioread', 'pooch', 'lazy_loader', 'decorator', 'joblib']
 )
 
 a = Analysis(

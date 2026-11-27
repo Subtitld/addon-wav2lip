@@ -24,7 +24,7 @@ Wire protocol (one JSON object per line, stdout only; stderr = free logging):
   host -> add-on : {"id":..,"type":"cancel","target":"<rid>"}
   host -> add-on : {"type":"shutdown"}
 
-Heavy dependencies (onnxruntime, cv2, librosa, numpy) are imported LAZILY inside
+Heavy dependencies (onnxruntime, cv2, numpy) are imported LAZILY inside
 the inference path, so the handshake and the parameter-validation / error paths
 run even when those packages are not installed.
 """
@@ -196,32 +196,123 @@ def ensure_models(progress_cb):
 _MEL_BASIS = None
 
 
+# Haiku's fork() fails with "Out of memory" once the models have run (it
+# reserves room to copy what they wrote), and its posix_spawn forks too as soon
+# as it has file actions to carry out; both ffmpeg runs come after the models
+# load. So on Haiku a shell is spawned with none, sets up ffmpeg's files itself
+# and becomes ffmpeg.
+_HAIKU = sys.platform.startswith('haiku')
+_HAIKU_SCRIPT = 'err=$1; shift; exec "$@" </dev/null >/dev/null 2>"$err"'
+
+
+def _run_ffmpeg(cmd):
+    """Run ffmpeg to the end: (exit code, what it wrote on stderr)."""
+    if not _HAIKU:
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return proc.returncode, proc.stderr
+    with tempfile.TemporaryDirectory(prefix='wav2lip_') as folder:
+        err = os.path.join(folder, 'errors.txt')
+        exe = shutil.which(cmd[0]) or cmd[0]
+        pid = os.posix_spawn('/bin/sh', ['sh', '-c', _HAIKU_SCRIPT, 'sh', err, exe, *cmd[1:]], os.environ)
+        _, status = os.waitpid(pid, 0)
+        errors = b''
+        if os.path.exists(err):
+            with open(err, 'rb') as f:
+                errors = f.read()
+        return os.waitstatus_to_exitcode(status), errors
+
+
 def _extract_wav_16k_mono(audio_path, ffmpeg):
     fd, wav_path = tempfile.mkstemp(suffix='.wav', prefix='wav2lip_')
     os.close(fd)
     cmd = [ffmpeg, '-y', '-loglevel', 'error', '-i', audio_path,
            '-vn', '-ac', '1', '-ar', str(_SR), '-f', 'wav', wav_path]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if proc.returncode != 0:
+    returncode, errors = _run_ffmpeg(cmd)
+    if returncode != 0:
         _safe_unlink(wav_path)
         raise BadParams('ffmpeg could not decode audio_path: '
-                        + proc.stderr.decode('utf-8', 'replace')[-400:])
+                        + errors.decode('utf-8', 'replace')[-400:])
     return wav_path
 
 
-def _melspectrogram(wav):
+def _read_wav_16k_mono(wav_path):
+    """The samples of the 16-bit mono WAV ffmpeg wrote, as float32 in [-1, 1)
+    (what librosa.load gave for it)."""
+    import wave
+
     import numpy as np
-    import librosa
-    from scipy import signal as scipy_signal
+
+    with wave.open(wav_path, 'rb') as w:
+        if w.getsampwidth() != 2 or w.getnchannels() != 1:
+            raise BadParams('ffmpeg wrote an unexpected WAV format')
+        data = w.readframes(w.getnframes())
+    return np.frombuffer(data, '<i2').astype(np.float32) / 32768.0
+
+
+def _hz_to_mel(f):
+    """Slaney's mel scale (librosa's default): linear below 1 kHz, log above."""
+    import numpy as np
+
+    f = np.asanyarray(f, dtype=np.float64)
+    f_sp, min_log_hz, logstep = 200.0 / 3, 1000.0, np.log(6.4) / 27.0
+    return np.where(f >= min_log_hz,
+                    min_log_hz / f_sp + np.log(np.maximum(f, min_log_hz) / min_log_hz) / logstep,
+                    f / f_sp)
+
+
+def _mel_to_hz(m):
+    import numpy as np
+
+    m = np.asanyarray(m, dtype=np.float64)
+    f_sp, min_log_hz, logstep = 200.0 / 3, 1000.0, np.log(6.4) / 27.0
+    min_log_mel = min_log_hz / f_sp
+    return np.where(m >= min_log_mel, min_log_hz * np.exp(logstep * (m - min_log_mel)), f_sp * m)
+
+
+def _mel_filters(sr, n_fft, n_mels, fmin, fmax):
+    """librosa.filters.mel(sr=..., n_fft=..., n_mels=..., fmin=..., fmax=...):
+    triangular filters on Slaney's mel scale, Slaney-normalized, float32."""
+    import numpy as np
+
+    fftfreqs = np.fft.rfftfreq(n=n_fft, d=1.0 / sr)
+    mel_f = _mel_to_hz(np.linspace(_hz_to_mel(fmin), _hz_to_mel(fmax), n_mels + 2))
+    fdiff = np.diff(mel_f)
+    ramps = np.subtract.outer(mel_f, fftfreqs)
+    lower = -ramps[:-2] / fdiff[:-1, None]
+    upper = ramps[2:] / fdiff[1:, None]
+    weights = np.maximum(0, np.minimum(lower, upper))
+    weights *= (2.0 / (mel_f[2:n_mels + 2] - mel_f[:n_mels]))[:, None]
+    return weights.astype(np.float32)
+
+
+def _stft_magnitude(y, n_fft, hop):
+    """abs(librosa.stft(y, n_fft=n_fft, hop_length=hop, win_length=n_fft)):
+    frames centred on every hop, the signal zero-padded by n_fft // 2 at each
+    end, a periodic Hann window."""
+    import numpy as np
+
+    window = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n_fft) / n_fft)
+    y = np.pad(y, n_fft // 2, mode='constant')
+    frames = 1 + (len(y) - n_fft) // hop
+    index = np.arange(n_fft)[None, :] + hop * np.arange(frames)[:, None]
+    return np.abs(np.fft.rfft(y[index] * window, n=n_fft, axis=1)).T
+
+
+def _melspectrogram(wav):
+    """Wav2Lip's mel spectrogram, in numpy only. It used librosa (stft, mel
+    filters) and scipy (lfilter); tests/test_audio.py checks it against what
+    librosa 1.0 and scipy 1.18 give."""
+    import numpy as np
 
     global _MEL_BASIS
-    # preemphasis: y[n] - 0.97*y[n-1]
-    wav = scipy_signal.lfilter([1, -_PREEMPHASIS], [1], wav)
-    D = librosa.stft(y=wav, n_fft=_N_FFT, hop_length=_HOP, win_length=_WIN)
+    # preemphasis: y[n] - 0.97*y[n-1] (scipy.signal.lfilter([1, -0.97], [1], wav))
+    wav = np.asarray(wav, dtype=np.float64)
+    emphasized = wav.copy()
+    emphasized[1:] -= _PREEMPHASIS * wav[:-1]
+    D = _stft_magnitude(emphasized, _N_FFT, _HOP)
     if _MEL_BASIS is None:
-        _MEL_BASIS = librosa.filters.mel(
-            sr=_SR, n_fft=_N_FFT, n_mels=_NUM_MELS, fmin=_FMIN, fmax=_FMAX)
-    mel = np.dot(_MEL_BASIS, np.abs(D))
+        _MEL_BASIS = _mel_filters(_SR, _N_FFT, _NUM_MELS, _FMIN, _FMAX)
+    mel = np.dot(_MEL_BASIS, D)
     # amp -> dB
     min_level = np.exp(_MIN_LEVEL_DB / 20 * np.log(10))
     mel = 20 * np.log10(np.maximum(min_level, mel)) - _REF_LEVEL_DB
@@ -461,8 +552,7 @@ def run_lipsync(req_id, video_path, audio_path, output_path, options, state):
     wav_path = _extract_wav_16k_mono(audio_path, ffmpeg)
     temp_video = None
     try:
-        import librosa
-        wav = librosa.load(wav_path, sr=_SR)[0]
+        wav = _read_wav_16k_mono(wav_path)
         mel = _melspectrogram(wav)
         if np.isnan(mel).any():
             raise BadParams('mel spectrogram contains NaN (audio too short/silent)')
@@ -569,14 +659,20 @@ def run_lipsync(req_id, video_path, audio_path, output_path, options, state):
         out_dir = os.path.dirname(os.path.abspath(output_path))
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
-        mux = [ffmpeg, '-y', '-loglevel', 'error',
-               '-i', temp_video, '-i', audio_path,
-               '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18',
-               '-c:a', 'aac', '-b:a', '192k', '-shortest', output_path]
-        proc = subprocess.run(mux, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if proc.returncode != 0:
+        def mux(video_codec):
+            return [ffmpeg, '-y', '-loglevel', 'error',
+                    '-i', temp_video, '-i', audio_path,
+                    *video_codec, '-pix_fmt', 'yuv420p',
+                    '-c:a', 'aac', '-b:a', '192k', '-shortest', output_path]
+
+        returncode, errors = _run_ffmpeg(mux(['-c:v', 'libx264', '-crf', '18']))
+        if returncode != 0 and b"Unknown encoder 'libx264'" in errors:
+            # An ffmpeg built without x264 (Haiku's, for one): MPEG-4 part 2
+            # at its best quality, which every player and Subtitld read.
+            returncode, errors = _run_ffmpeg(mux(['-c:v', 'mpeg4', '-q:v', '2']))
+        if returncode != 0:
             raise RuntimeError('ffmpeg mux failed: '
-                               + proc.stderr.decode('utf-8', 'replace')[-400:])
+                               + errors.decode('utf-8', 'replace')[-400:])
         if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
             raise RuntimeError('output video was not produced')
 
